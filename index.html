@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#6542d8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Foldwise · Study tables</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Cpath fill='%236142df' d='M2 4h36L25 18H14v18L2 26z'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top"><div class="wrap">
+    <button class="brand" data-action="home" aria-label="Foldwise home">
+      <svg viewBox="0 0 40 40" width="38" height="38" aria-hidden="true">
+        <path d="M3 4h35L26 17H15Z" fill="#7652f5"/>
+        <path d="M3 4l12 13v21L3 26Z" fill="#4e2abe"/>
+        <path d="M15 17h11L15 28Z" fill="#bba6ff"/>
+        <path d="M16 21h14L16 34Z" fill="#7959ef"/>
+      </svg>Foldwise
+    </button>
+    <nav id="actions" aria-label="App tools"></nav>
+  </div></header>
+  <div id="warning" class="wrap" role="alert"></div>
+  <main id="app" class="wrap" tabindex="-1"><noscript>Open this page with JavaScript enabled to use Foldwise.</noscript></main>
+  <dialog id="modal" aria-labelledby="dialogTitle"></dialog>
+  <div id="toast" role="status"></div>
+  <script src="core.js"></script>
+  <script src="art.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
