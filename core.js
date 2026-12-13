@@ -118,6 +118,58 @@
     return shuffle([correct, ...shuffle(others.values(), random).slice(0, 3)], random);
   }
 
+  // Notes use a literal :: so commas, equations and quotation marks stay intact.
+  function parseNotes(text) {
+    requireThat(typeof text === "string" && text.length <= 2000000, "Use up to 2 million characters.");
+    const lines = text.replace(/^\uFEFF/,"").split(/\r\n?|\n/).map(s=>s.trim()).filter(Boolean);
+    const rows = lines.map((line,i) => {
+      const parts = line.split("::").map(s=>s.trim());
+      requireThat(parts.length === 2 || parts.length === 3,
+        "Line " + (i+1) + " needs a question and answer separated by ::");
+      return parts;
+    });
+    const notes = rows.some(row=>row.length === 3);
+    if (notes) for (const row of rows) if (row.length === 2 || !row[2]) row[2] = "—";
+    return validate(notes ? ["Question","Answer","Explanation"] : ["Question","Answer"],rows);
+  }
+
+  // Explanations are attached to the matching pair, never generated from a guess.
+  function prepare(deck,from,to) {
+    const qs = questions(deck.rows,from,to);
+    const noteIndex = deck.headers.findIndex((h,i) =>
+      i !== from && i !== to && /^(explanation|why|notes?|reason|വിവരണം)$/u.test(key(h)));
+    if (noteIndex < 0) return qs;
+    const byCue = new Map(qs.map(q=>[q.id,q]));
+    for (const row of deck.rows) {
+      const note = row[noteIndex];
+      if (note === "—") continue;
+      const q = byCue.get(key(row[from]));
+      q.notes ??= [];
+      const line = q.answers.length === 1 ? note : row[to]+" — "+note;
+      if (!q.notes.includes(line)) q.notes.push(line);
+    }
+    return qs;
+  }
+
+  function sets(qs, size=10) {
+    requireThat(Number.isInteger(size) && size>0, "Use a positive set size.");
+    const parts = [];
+    for (let i=0; i<qs.length; i+=size) {
+      const end = Math.min(qs.length,i+size);
+      parts.push({label:`Set ${parts.length+1} · ${i+1}–${end}`, items:qs.slice(i,end)});
+    }
+    return parts;
+  }
+  function grade(qs, values) {
+    return qs.map((q,i)=>{
+      const value = typeof values[i] === "string" && values[i].trim() ? values[i].trim() : null;
+      return {...q, value, correct:value !== null && accepts(q,value)};
+    });
+  }
+  function secondsLeft(deadline, now=Date.now()) {
+    return Math.max(0,Math.ceil((deadline-now)/1000));
+  }
+
   function record(deck, round, when = Date.now()) {
     const { from, to, results, mode } = round;
     const pair = from + "-" + to;
@@ -128,7 +180,7 @@
     }
     return {
       ...deck, misses: { ...deck.misses, [pair]: [...missed] },
-      history: [{ from, to, when, mode, total: results.length, score: results.filter(r => r.correct).length },
+      history: [{ from, to, when, mode, ...(round.exam ? {exam:true} : {}), total: results.length, score: results.filter(r => r.correct).length },
         ...deck.history].slice(0, 50)
     };
   }
@@ -146,12 +198,12 @@
       ids.add(d.id);
       requireThat(typeof d.title === "string" && d.title.trim() && d.title.length <= 70, "Invalid deck title.");
       requireThat(Array.isArray(d.history) && d.history.length <= 50, "Invalid quiz history.");
-      const history = d.history.map(({from,to,when,mode,total,score}) => {
+      const history = d.history.map(({from,to,when,mode,total,score,exam}) => {
         requireThat(column(from) && column(to) && from !== to && Number.isFinite(new Date(when).valueOf()) &&
           typeof when === "number" && ["choice","type"].includes(mode) &&
           Number.isInteger(total) && total > 0 && total <= rows.length &&
           Number.isInteger(score) && score >= 0 && score <= total, "Invalid quiz score.");
-        return {from,to,when,mode,total,score};
+        return {from,to,when,mode,total,score,...(exam === true ? {exam:true} : {})};
       });
       const misses = {};
       for (const [pair, values] of Object.entries(d.misses || {})) {
@@ -167,7 +219,7 @@
     });
     return { version: 1, decks, selected: ids.has(data.selected) ? data.selected : decks[0]?.id ?? null };
   }
-  const api = { key, validate, parse, toCSV, questions, accepts, options, shuffle, record, restore, themes };
+  const api = { parseNotes, prepare, grade, sets, secondsLeft, key, validate, parse, toCSV, questions, accepts, options, shuffle, record, restore, themes };
   if (typeof module !== "undefined") module.exports = api;
   else root.Foldwise = api;
 })(globalThis);

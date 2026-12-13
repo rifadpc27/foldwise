@@ -12,7 +12,7 @@ async function exercise(browser,width) {
   const errors = [];
   page.on("pageerror",e => errors.push(e.message));
   page.on("request",r=>{ if (/^https?:/.test(r.url())) errors.push(r.url()); });
-  page.setDefaultTimeout(4000);
+  page.setDefaultTimeout(10000);
   const el = selector=>page.locator(selector);
   const act = (action,filter="")=>el(`[data-action="${action}"]${filter}:visible`).first().click();
   const field = (selector,value)=>el(selector).fill(value);

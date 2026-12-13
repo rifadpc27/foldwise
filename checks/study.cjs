@@ -1,0 +1,120 @@
+"use strict";
+const assert=require("node:assert/strict");
+const {chromium}=require("playwright");
+const {pathToFileURL}=require("node:url");
+const path=require("node:path");
+const url=pathToFileURL(path.resolve(process.argv[2]||"index.html")).href;
+async function exercise(browser,width) {
+  const p=await browser.newPage({offline:true,viewport:{width,height:810}});
+  p.setDefaultTimeout(10000);
+  const errors=[];
+  p.on("pageerror",e=>errors.push(e.message));
+  p.on("request",r=>{if(/^https?:/.test(r.url()))errors.push(r.url());});
+  const el=s=>p.locator(s);
+  const act=(a,filter="")=>el(`[data-action="${a}"]${filter}:visible`).first().click();
+  const text=s=>el(s).first().innerText();
+  const library=async()=>{if(width<=850) await act("library");};
+  const read=()=>p.evaluate(()=>JSON.parse(localStorage.getItem("foldwise-library-v1")));
+  const check=async()=>assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
+  try{
+    await p.clock.install();
+    await p.goto(url);
+    // A library saved by the first release has no exam metadata or new samples.
+    const old={version:1,selected:"old",decks:[{id:"old",title:"Old deck",theme:"notes",headers:["Term","Meaning"],
+      rows:[["one","1"],["two","2"]],history:[{from:0,to:1,mode:"type",score:1,total:2,when:1700000000000}],misses:{"0-1":["two"]}}]};
+    await library(); await act("backup");
+    await el("#restore").setInputFiles({name:"old.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(old))});
+    await act("confirm"); await p.reload();
+    assert.deepEqual(await read(),old);
+    assert.match(await text(".lastScore"),/1 of 2/);
+    await act("review");
+    assert.equal(await el("#missOnly").isChecked(),true);
+    assert.equal(await el("#length").inputValue(),"1");
+    await act("close"); await act("theme"); await p.reload();
+    assert.equal(await el("html.dark").count(),1);
+    await library(); await act("browse"); await act("sample",'[data-id="english"]');
+    assert.deepEqual((await read()).decks[0],old.decks[0]);
+    assert.equal(await el("#table tbody tr").count(),30);
+    await el("#rowSearch").fill("skimming");
+    assert.equal(await el("tbody tr:visible").count(),1);
+    await act("hide",'[data-col="1"]');
+    assert.equal(await el("tbody tr:visible").count(),0);
+    await act("unhide"); await act("setup");
+    assert.equal(await el("#group option").count(),4);
+    assert.equal(await el("#length").inputValue(),"30");
+    await el("#group").selectOption("2");
+    assert.equal(await el("#length").inputValue(),"10");
+    await act("exam");
+    assert.equal(await el('[data-action="exam"]').getAttribute("aria-pressed"),"true");
+    await el("#minutes").selectOption("1"); await check(); await act("begin"); await check();
+    assert.equal(await el(".explain").count(),0);
+    const prompt=await text("h1");
+    assert.ok((await read()).decks[1].rows.slice(10,20).some(r=>r[0]===prompt));
+    const choices=await el(".choice span").allTextContents();
+    if (prompt.includes("article")) assert.ok(choices.every(c=>["A","An","The","No article"].includes(c)));
+    else assert.ok(choices.every(c=>["Noun","Pronoun","Adjective","Adverb","Conjunction","Preposition","Interjection","Verb"].includes(c)));
+    await act("choice"); await act("flag"); await act("forward"); await act("prev");
+    assert.deepEqual(await el(".choice span").allTextContents(),choices);
+    assert.equal(await text(".choice[aria-pressed=true] span"),choices[0]);
+    await act("clearAnswer"); await p.keyboard.press("2");
+    await act("summary");
+    assert.match(await text("dialog"),/9 unanswered · 1 flagged/);
+    await act("jump",'[data-i="0"]');
+    assert.equal(await text(".choice[aria-pressed=true] span"),choices[1]);
+    await act("summary"); await p.clock.fastForward(62000);
+    await el(".results").waitFor();
+    assert.match(await text(".results"),/Time’s up/);
+    assert.equal(await el(".resultRow .explain").count(),10);
+    assert.equal(await el("dialog[open]").count(),0);
+    assert.equal((await read()).decks[1].history.length,1);
+    assert.equal((await read()).decks[1].history[0].exam,true);
+    await act("home",".secondary"); await p.reload();
+    assert.match(await text(".lastScore"),/Last exam/);
+    console.log(width,"legacy restore, samples, filtering, timed exam and review passed");
+    await act("new"); await el("#title").fill("Study");
+    await el("#format").selectOption("notes");
+    await el("#paste").fill("A :: Apple :: A fruit.\nB :: Bus :: A vehicle.");
+    await act("create");
+    await act("cards"); await act("begin");
+    const card=await text("h1");
+    await act("flip"); assert.equal(await el(".explain").count(),1);
+    await act("later"); assert.notEqual(await text("h1"),card);
+    await act("flip"); await act("learned"); assert.equal(await text("h1"),card);
+    await act("flip"); await act("learned");
+    assert.match(await text("h1"),/2 cards learned/);
+    assert.equal((await read()).decks[0].history.length,0);
+    await act("testCards"); await act("exit"); await act("confirm");
+    await act("setup"); await el(".modes label").last().click();
+    await el("#repeat").check(); await act("begin");
+    const first=await text("h1");
+    const answer=async()=>{
+      await el("#answer").fill((await text("h1"))==="A"?"apple":"bus");
+      await act("answer"); await act("next");
+    };
+    await act("skip"); assert.equal(await el("#feedback .explain").count(),1);
+    await act("next"); await answer();
+    assert.equal(await text("h1"),first);
+    await answer(); assert.match(await text(".results"),/All 2 mastered in 2 rounds/);
+    assert.equal(await text("h1"),"1 / 2");
+    assert.deepEqual((await read()).decks[0].misses["0-1"],[]);
+    await act("home",".secondary"); await act("setup"); await act("exam");
+    await el("#minutes").selectOption("0"); await act("begin");
+    assert.equal(await el(".timeLeft").count(),0);
+    const value=(await text("h1"))==="A"?"apple":"bus";
+    await el("#answer").fill(value); await act("forward"); await act("prev");
+    assert.equal(await el("#answer").inputValue(),value);
+    await act("summary"); await act("submit"); await check();
+    assert.equal(await text("h1"),"1 / 2");
+    assert.match(await text(".resultRow"),/Skipped/);
+    assert.deepEqual(errors,[]);
+    console.log(width,"notes, cards, repeat until perfect and typed exam passed");
+  }catch(err){
+    console.error(errors,await text("body").catch(()=>""));
+    throw err;
+  }finally{await p.close();}
+}
+(async()=>{
+  const browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL||undefined,headless:true});
+  try {for(const width of [390,1366])await exercise(browser,width);}
+  finally {await browser.close();}
+})().catch(e=>{console.error(e);process.exitCode=1;});

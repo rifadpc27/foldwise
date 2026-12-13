@@ -94,3 +94,39 @@ test("rejects unknown formats, duplicate ids, impossible scores and stale review
   for (const data of ["{}",backup(deck,deck),backup(current),backup({...deck,misses:{"0-1":["missing"]}}),backup({...deck,id:'"bad'})])
     assert.throws(()=>F.restore(data));
 });
+
+test("notes preserve punctuation, skip blank lines and support optional explanations",()=>{
+  const data=F.parseNotes('What, exactly? :: "Hi!" :: It is a greeting.\n\n  Water :: വെള്ളം');
+  assert.deepEqual(data.headers,["Question","Answer","Explanation"]);
+  assert.deepEqual(data.rows,[["What, exactly?",'"Hi!"',"It is a greeting."],["Water","വെള്ളം","—"]]);
+  assert.equal(F.prepare(data,0,1)[1].notes,undefined);
+  assert.throws(()=>F.parseNotes("one :: 1\nmissing"),/Line 2/);
+  assert.throws(()=>F.parseNotes("too :: many :: fields :: here"));
+});
+test("grouped cues retain explanations in both directions and never leak an answer column",()=>{
+  const data=F.parseNotes("a :: X :: First\nA :: Y :: Second\nb :: Z :: Third");
+  assert.deepEqual(F.prepare(data,0,1)[0].notes,["X — First","Y — Second"]);
+  assert.deepEqual(F.prepare(data,1,0)[1].notes,["Second"]);
+  assert.equal(F.prepare(data,0,2)[0].notes,undefined);
+});
+test("study sets keep table order, never overlap and retain the final partial set",()=>{
+  const source=Array.from({length:31},(_,i)=>i);
+  const sets=F.sets(source);
+  assert.deepEqual(sets.map(s=>s.items.length),[10,10,10,1]);
+  assert.deepEqual(sets.flatMap(s=>s.items),source);
+  assert.throws(()=>F.sets(source,0));
+});
+test("exam grading treats blanks as skipped and preserves the original order",()=>{
+  const qs=F.prepare(deck,0,1);
+  const graded=F.grade(qs,[" asia ","","x",null]);
+  assert.deepEqual(graded.map(r=>r.correct),[true,false,false,false]);
+  assert.deepEqual(graded.map(r=>r.value),["asia",null,"x",null]);
+  assert.equal(qs[0].value,undefined);
+  const d=F.record(deck,{from:0,to:1,mode:"type",exam:true,results:graded});
+  assert.equal(d.history[0].score,1);
+  assert.equal(d.misses["0-1"].length,3);
+  assert.deepEqual(F.restore(JSON.stringify({version:1,selected:d.id,decks:[d]})).decks,[d]);
+});
+test("the countdown rounds up while there is time left and stops at zero",()=>{
+  assert.deepEqual([0,1,999,1000,1001,9000].map(t=>F.secondsLeft(1001,t)),[2,1,1,1,0,0]);
+});

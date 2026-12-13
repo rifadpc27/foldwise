@@ -62,7 +62,8 @@ Sulfur,S,16`),
 <ul>,Unordered list
 <ol>,Ordered list
 <li>,List item
-<nav>,Navigation section`)
+<nav>,Navigation section`),
+    englishDeck(), malayalamDeck()
   ]};
 }
 let storageBlocked = false;
@@ -133,9 +134,10 @@ function libraryList() {
   ).join("") || `<small class="nohits">${search ? "No matching decks" : "Create a deck to start"}</small>`;
 }
 function home() {
+  clearInterval(clock);
   game = null;
   const d = selected();
-  $("#actions").innerHTML = btn("help",icon("help",19)+"<span>How it works</span>","plain help",'aria-label="How it works"') +
+  $("#actions").innerHTML = themeControl() + btn("help",icon("help",19)+"<span>How it works</span>","plain help",'aria-label="How it works"') +
     btn("new",icon("plus",19)+"New deck","primary");
   app.className = "wrap layout";
   app.innerHTML = `<aside id="library">
@@ -143,7 +145,8 @@ function home() {
     <div class="between"><h2>My decks</h2><span class="count">${state.decks.length}</span></div>
     <label class="search">${icon("search")}<input id="search" type="search" autocomplete="off" placeholder="Search decks" aria-label="Search decks" value="${esc(search)}"></label>
     <div id="deckList"></div>
-    <div class="libraryfoot">${btn("history",icon("history",19)+"Quiz history","plain")}
+    <div class="libraryfoot">${btn("browse",icon("cards",19)+"Sample decks","plain")}
+    ${btn("history",icon("history",19)+"Quiz history","plain")}
     ${btn("backup",icon("download",19)+"Backup & restore","plain")}</div>
     <small class="device">${icon("laptop",17)} Works offline</small></aside>
     <section class="workspace">
@@ -152,12 +155,15 @@ function home() {
         <div class="heroCopy"><h1>${esc(d.title)}</h1>
           <p class="meta">${icon("table",17)}${plural(d.rows.length,"row")}<i></i>${plural(d.headers.length,"column")}</p>
           <div class="buttons">${btn("setup",icon("play",16)+"Start quiz","primary")}
-          ${btn("edit",icon("edit",17)+"Edit deck","secondary")}</div>
+          ${btn("cards",icon("cards",18)+"Flashcards","secondary")}</div>
         </div></section>
+       ${progressStrip(d)}
       <div class="tableHead"><h2>Study table</h2>
+      <label class="search rowFind">${icon("search",17)}<input type="search" id="rowSearch" aria-label="Search visible columns" placeholder="Search rows" autocomplete="off"></label>
       <div class="tools">${btn("unhide",icon("eye",17)+"Show all","plain",'id="unhide" hidden')}
+      ${btn("edit",icon("edit",17)+"Edit","plain")}
       ${btn("more",icon("more",21),"secondary square",'aria-label="Deck options" title="Deck options"')}</div></div>
-      <div id="table"></div>
+      <small id="found" role="status"></small><div id="table"></div>
       <div class="hint">${icon("eye",16)} Hide a column, then tap any hidden cell to reveal its answer.</div>`
       : `<div class="empty"><h1>Your library is empty</h1><p>Create a deck from a spreadsheet, or try a sample.</p>
         <div class="buttons">${btn("new","New deck","primary")}${btn("samples","Load samples","secondary")}</div></div>`}
@@ -167,15 +173,17 @@ function home() {
 }
 function studyTable() {
   const d = selected(), pos = $("#table").firstElementChild?.scrollLeft || 0;
+  const notes = d.headers.length===3 && F.key(d.headers[2])==="explanation";
   $("#unhide").hidden = !hidden.size;
   $("#table").innerHTML = `<div class="scroll" role="region" aria-label="Study table" tabindex="0">
     <table style="min-width:${d.headers.length * 90 + 24}px"><thead><tr><th scope="col" class="idx">#</th>${d.headers.map((h,j) =>
-      `<th scope="col">${btn("hide",`<span>${esc(h)}</span>${icon(hidden.has(j) ? "hidden" : "eye",17)}`,
+      `<th scope="col" class="${notes ? (j===1?"shortText":"longText"):""}">${btn("hide",`<span>${esc(h)}</span>${icon(hidden.has(j) ? "hidden" : "eye",17)}`,
         hidden.has(j) ? "col hiddenCol" : "col",`data-col="${j}" aria-pressed="${hidden.has(j)}" aria-label="${hidden.has(j) ? "Show" : "Hide"} ${esc(h)}"`)}</th>`
     ).join("")}</tr></thead><tbody>${d.rows.map((row,i) =>
       `<tr><td class="idx">${i+1}</td>${row.map((v,j) =>
         `<td>${hidden.has(j) ? cell(d,i,j) : esc(v)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
   $("#table").firstElementChild.scrollLeft = pos;
+  filterTable();
 }
 function cell(d,i,j) {
   const id = i+"-"+j, visible = revealed.has(id);
@@ -184,7 +192,7 @@ function cell(d,i,j) {
 }
 function showHistory() {
   const history = state.decks.flatMap(d => d.history.map(r => ({ ...r, deck:d }))).sort((a,b) => b.when-a.when);
-  show("Quiz history", history.map(r => `<div class="between entry"><div><strong>${esc(r.deck.title)}</strong>
+  show("Quiz history", history.map(r => `<div class="between entry"><div><strong>${esc(r.deck.title)}${r.exam?" · Exam":""}</strong>
     <small>${esc(r.deck.headers[r.from])} → ${esc(r.deck.headers[r.to])} · ${new Date(r.when).toLocaleDateString()}</small></div>
     <b>${r.score}/${r.total}</b></div>`).join("") || "<p>Finish a quiz to see your scores here.</p>");
 }
@@ -200,19 +208,20 @@ function titleInput(value = "") {
   return `<label class="field">Deck name<input id="title" maxlength="70" placeholder="e.g. Biology terms" value="${esc(value)}" autofocus></label>`;
 }
 function createDeck() {
-  show("New deck", `${titleInput()}<div class="between field"><label for="paste">Paste a table</label>
+  show("New deck", `${titleInput()}<label class="field">Input format<select id="format"><option value="table">Spreadsheet / CSV</option><option value="notes">Question :: Answer :: Explanation</option></select></label>
+    <small id="formatHelp"></small><div class="between field"><label for="paste">Paste your data</label>
     ${btn("file",icon("upload",16)+"Import file","plain accent")}<input id="file" type="file" accept=".csv,.tsv,.txt" hidden></div>
-    <textarea id="paste" rows="6" aria-label="Paste a table" placeholder="Term,Meaning&#10;Noun,A naming word&#10;Verb,An action or state"></textarea>
+    <textarea id="paste" rows="6" aria-label="Paste your data" placeholder="Term,Meaning&#10;Noun,A naming word&#10;Verb,An action or state"></textarea>
     <label class="tick"><input id="header" type="checkbox" checked>First row contains headings</label>
     <small id="preview" aria-live="polite"></small>
     <div class="end spread">${btn("manual","Enter manually","plain accent")}${btn("create","Create deck","primary")}</div>`);
-  preview();
+  setFormat();
 }
-function parseDraft() { return F.parse($("#paste").value, $("#header").checked); }
+function parseDraft() { return $("#format").value === "notes" ? F.parseNotes($("#paste").value) : F.parse($("#paste").value, $("#header").checked); }
 function preview() {
   $("#error").textContent = "";
   const label = $("#preview");
-  label.textContent = "Use a spreadsheet selection or a CSV or TSV file.";
+  label.textContent = "";
   if (!$("#paste").value.trim()) return;
   try {
     const data = parseDraft();
@@ -268,7 +277,8 @@ async function readFile(input) {
   if (input.id === "file") {
     $("#paste").value = text;
     if (!$("#title").value) $("#title").value = file.name.replace(/\.[^.]+$/,"").slice(0,70);
-    preview();
+    $("#format").value = /\.txt$/i.test(file.name) && text.trim().split(/\r?\n/)[0].includes("::") ? "notes" : "table";
+    setFormat();
   } else {
     let data;
     try { data = F.restore(text); }
@@ -280,59 +290,14 @@ async function readFile(input) {
 }
 
 
-function setup() {
-  const d = selected(), last = d.history[0];
-  const select = (label,id,current) => `<label>${label}<select id="${id}">${d.headers.map((h,j) =>
-    `<option value="${j}" ${j === current ? "selected" : ""}>${esc(h)}</option>`).join("")}</select></label>`;
-  show("Start a quiz",`<div class="directions">${select("Question","from",last?.from ?? 0)}
-    ${tool("swap","sync","Swap columns")}${select("Answer","to",last?.to ?? 1)}</div>
-    <fieldset><legend>Answer mode</legend><div class="modes">
-    <label><input type="radio" name="mode" value="choice" ${last?.mode !== "type" ? "checked" : ""}>
-      <span>${icon("list",20)}Multiple choice</span></label>
-    <label><input type="radio" name="mode" value="type" ${last?.mode === "type" ? "checked" : ""}>
-      <span>${icon("keyboard",20)}Type answers</span></label></div></fieldset>
-    <label class="tick" id="missLabel"><input type="checkbox" id="missOnly"><span></span></label>
-    <div id="roundInfo"></div><div class="end">${btn("begin","Begin quiz "+icon("arrow"),"primary full")}</div>`);
-  quizInfo();
-}
-function roundData() {
-  const d = selected(), from = +$("#from").value, to = +$("#to").value;
-  const all = F.questions(d.rows,from,to);
-  const missed = new Set(d.misses[from+"-"+to] || []);
-  const review = all.filter(q => missed.has(q.id));
-  return { from,to,all,review };
-}
-function quizInfo() {
-  const {all,review,to} = roundData();
-  const distinct = new Set(selected().rows.map(row => F.key(row[to]))).size;
-  const previousLength = +($("#length")?.value || 0);
-  $("#missLabel").hidden = !review.length;
-  if (!review.length) $("#missOnly").checked = false;
-  $("#missLabel span").textContent = "Only missed questions ("+review.length+")";
-  const qs = $("#missOnly").checked ? review : all;
-  const multi = qs.some(q => q.answers.length > 1);
-  $("#roundInfo").innerHTML = `<label class="field">Questions<select id="length">${
-    [...[5,10,20,50,100].filter(n => n < qs.length),qs.length].map(n =>
-    `<option value="${n}" ${n === Math.min(qs.length,20) ? "selected" : ""}>${n === qs.length ? "All "+n : n}</option>`).join("")}</select></label>
-    <small>Questions are shuffled.${multi ? " Repeated prompts accept any matching answer." : ""} ${qs.some(q=>q.answers.length === distinct) && $('input[name="mode"]:checked').value === "choice" ? "Prompts with no wrong choices use typing." : ""}</small>`;
-  if ([...$("#length").options].some(o => +o.value === previousLength)) $("#length").value = previousLength;
-}
-function start(from,to,mode,qs) {
-  game = {from,to,mode,qs,results:[],answered:false,finished:false};
-  modal.close();
-  $("#actions").innerHTML = btn("exit",icon("x")+"Exit quiz","secondary");
-  app.className = "wrap playing";
-  app.focus();
-  question();
-}
 function question() {
   const d = selected(), {from,to,mode,qs,results} = game;
   const i = results.length, q = qs[i];
   game.answered = false;
-  game.choices = mode === "choice" ? F.options(q,d.rows,to) : [];
+  game.choices = mode === "choice" ? studyOptions(q,d,from,to) : [];
   game.typing = game.choices.length < 2;
   app.innerHTML = `<div class="quiz">
-    <div class="between"><span class="quiztitle">${icon(d.theme,20)} ${esc(d.title)}</span>
+    <div class="between"><span class="quiztitle">${icon(d.theme,20)} ${esc(d.title)}${game.repeat?" · Round "+game.pass:""}</span>
     <strong>${i+1} / ${qs.length}</strong></div>
     <progress value="${i}" max="${qs.length}" aria-label="Answered"></progress>
     <section class="paper"><div class="prompt ${d.theme}"><small>${esc(d.headers[from])}</small>
@@ -363,52 +328,74 @@ function answer(value) {
   });
   $("#feedback").innerHTML = `<div class="feedback ${correct ? "right" : "wrong"}">
     ${icon(correct ? "check" : "x",21)}<div><strong>${correct ? "Correct" : "Review this one"}</strong>
-    ${!correct || q.answers.length > 1 ? `<p>${esc(q.answers.join(" · "))}</p>` : ""}</div></div>`;
+    ${!correct || q.answers.length > 1 ? `<p>${esc(q.answers.join(" · "))}</p>` : ""}${explanation(q)}</div></div>`;
   $(".nextRow").innerHTML = `<small>Press Enter to continue</small>${btn("next",
-    (game.results.length === game.qs.length ? "See results" : "Next question")+icon("arrow"),"primary")}`;
+    (game.results.length === game.qs.length ? game.repeat && game.results.some(r=>!r.correct) ? "Repeat missed" : "See results" : "Next question")+icon("arrow"),"primary")}`;
   $('[data-action="next"]').focus();
 }
 function finish() {
   if (game.finished) return;
+  clearInterval(clock);
   game.finished = true;
   const d = selected(), missed = game.results.filter(r => !r.correct);
   const index = state.decks.indexOf(d);
   state.decks[index] = F.record(d,game);
   save();
+  if (game.repeat && missed.length) {
+    return start(game.from,game.to,game.mode,F.shuffle(missed),{
+      repeat:true,original:game.original,pass:game.pass+1,firstResults:game.firstResults||game.results
+    });
+  }
+  const review = game.firstResults || game.results;
+  const score = review.filter(r=>r.correct).length;
   $("#actions").innerHTML = btn("home",icon("back")+"Back to deck","secondary");
   app.innerHTML = `<section class="paper results"><div class="prompt ${d.theme}">
-    <small>Quiz complete</small><h1>${game.results.length-missed.length} / ${game.results.length}</h1>
-    <p>${missed.length ? plural(missed.length,"question")+" to review" : "Every answer correct!"}</p>
+    <small>${game.exam?(game.expired?"Time’s up · Exam submitted":"Exam complete"):game.firstResults?"First round score":"Quiz complete"}</small><h1>${score} / ${review.length}</h1>
+    <p>${missed.length ? plural(missed.length,"question")+" to review" : game.firstResults ? `All ${review.length} mastered in ${game.pass} rounds` : "Every answer correct!"}</p>
     <div class="buttons">${missed.length ? btn("retry",icon("retry")+"Retry missed","primary") : ""}
       ${btn("again","Practice again",missed.length ? "secondary" : "primary")}</div></div>
-    <div class="answers"><h2>Answer review</h2>${[...game.results].sort((a,b) => Number(a.correct)-Number(b.correct)).map(r =>
+    <div class="answers"><h2>${game.firstResults?"First round review":"Answer review"}</h2>${[...review].sort((a,b) => Number(a.correct)-Number(b.correct)).map(r =>
       `<div class="entry resultRow"><span class="${r.correct ? "good" : "bad"}" aria-label="${r.correct ? "Correct" : "Incorrect"}">${icon(r.correct ? "check" : "x",20)}</span>
        <div><strong>${esc(r.cue)}</strong><div>${esc(r.answers.join(" · "))}</div>
-       ${r.correct ? "" : `<small>${r.value === null ? "Skipped" : "Your answer was “"+esc(r.value)+"”"}</small>`}</div></div>`).join("")}
+       ${r.correct ? "" : `<small>${r.value === null ? "Skipped" : "Your answer was “"+esc(r.value)+"”"}</small>`}${explanation(r)}</div></div>`).join("")}
     </div></section>`;
   app.focus();
   window.scrollTo(0,0);
 }
 function leave() {
-  if (game && !game.finished) confirmChange("Leave this quiz?","Only finished quizzes are saved. Your current round will be lost.","Exit quiz",home,true);
+  if (game?.kind==="cards" && !game.finished) confirmChange("Leave flashcards?","You’ll lose your place in this set.","Exit cards",home,true);
+  else if (game && !game.finished) confirmChange("Leave this quiz?","Only finished quizzes are saved. Your current round will be lost.","Exit quiz",home,true);
   else { home(); window.scrollTo(0,0); }
 }
 
 
 const actions = {
-  home:leave, exit:leave, history:showHistory, backup, setup, new:createDeck, save:saveEdits,
+  home:leave, exit:leave, history:showHistory, backup, setup:()=>setup(), new:createDeck, save:saveEdits,
+  cards:()=>setup("cards"), practice:()=>changeKind("practice"), exam:()=>changeKind("exam"),
+  review:()=>setup("practice",true), theme:toggleTheme, browse:browseSamples,
+  sample:b=>{
+    const id=b.dataset.id;
+    if (!state.decks.some(d=>d.id===id)) state.decks.push(samples().decks.find(d=>d.id===id));
+    modal.close(); selectDeck(id);
+  },
+  flip:()=>card(true), later:()=>rateCard(true), learned:()=>rateCard(false),
+  testCards:()=>start(game.from,game.to,"choice",F.shuffle(game.qs)),
+  prev:()=>examQuestion(game.index-1), forward:()=>examQuestion(game.index+1),
+  flag:flagQuestion, clearAnswer:()=>{if ($("#answer")) $("#answer").value=""; setResponse("");},
+  summary:showSummary, jump:b=>{modal.close(); examQuestion(+b.dataset.i);}, submit:()=>submitExam(),
   close:() => modal.close(),
   confirm:() => { modal.close(); pending(); pending = null; },
   help:() => show("How it works",`<div class="guide">
     <h3>1. Start with a table</h3><p>Pick a sample or use New deck. Paste at least two columns from a spreadsheet, import a UTF-8 CSV or TSV file, or type your own rows.</p>
     <h3>2. Hide and recall</h3><p>Use the eye in a column heading to cover it. Click a covered cell to check one answer. Click again to hide it.</p>
     <h3>3. Quiz in either direction</h3><p>Choose the prompt and answer columns. Swap them to practice in reverse. Typed answers ignore case and extra spaces. Accents and punctuation count.</p>
-    <h3>4. Revisit mistakes</h3><p>Retry missed questions after a quiz or select them next time you practice the same two columns in that direction.</p>
+    <h3>4. Revisit mistakes</h3><p>Choose Repeat missed questions until perfect for another pass at mistakes. Add an Explanation column to see your own notes after each answer.</p>
+    <h3>5. Study or take an exam</h3><p>Flashcards let you review without scoring. In Exam, flag questions or change your answers before submitting. Check the time limit before starting.</p>
     <small>Data is stored locally in this browser when available. Use Backup &amp; restore before moving the app or clearing browser data.</small>
     ${$("#sourceZip") ? btn("source",icon("download")+"Download project source","plain accent addrow") : ""}</div>`),
   source:() => {
     const bytes = Uint8Array.from(atob($("#sourceZip").textContent), c => c.charCodeAt(0));
-    download("Foldwise-source.zip",bytes,"application/zip");
+    download("Foldwise-1.1-source.zip",bytes,"application/zip");
   },
   library:() => { $("#library").classList.add("shown"); $("#search").focus(); },
   select:b => selectDeck(b.dataset.id),
@@ -472,15 +459,12 @@ const actions = {
     const a = $("#from"), b = $("#to");
     [a.value,b.value] = [b.value,a.value]; quizInfo();
   },
-  begin:() => {
-    const {from,to,all,review} = roundData();
-    start(from,to,$('input[name="mode"]:checked').value,F.shuffle($("#missOnly").checked ? review : all).slice(0,+$("#length").value));
-  },
-  choice:b => answer(game.choices[+b.dataset.n]),
+  begin:beginRound,
+  choice:b => (game.exam ? setResponse : answer)(game.choices[+b.dataset.n]),
   answer:() => answer($("#answer").value),
   skip:() => answer(null),
   next:() => game.results.length === game.qs.length ? finish() : question(),
-  again:() => start(game.from,game.to,game.mode,F.shuffle(game.qs)),
+  again:() => start(game.from,game.to,game.mode,F.shuffle(game.original),{kind:game.kind==="cards"?"cards":"practice",repeat:game.repeat}),
   retry:() => start(game.from,game.to,game.mode,F.shuffle(game.results.filter(r => !r.correct)))
 };
 
@@ -500,24 +484,29 @@ document.addEventListener("click",event => {
 document.addEventListener("input",({target:t}) => {
   if (t.id === "search") { search = t.value; libraryList(); }
   if (t.id === "paste") preview();
+  if (t.id === "rowSearch") filterTable();
+  if (t.id === "answer" && game?.exam) setResponse(t.value);
   if (t.dataset.head !== undefined) draft.headers[+t.dataset.head] = t.value;
   if (t.dataset.row !== undefined) draft.rows[+t.dataset.row][+t.dataset.col] = t.value;
 });
 document.addEventListener("change",({target:t}) => {
   if (t.type === "file") { readFile(t).catch(e => error(e.message)); t.value = ""; }
   if (t.id === "header") preview();
+  if (t.id === "format") setFormat();
+  if (t.id === "group") quizInfo(true);
   if (["from","to"].includes(t.id)) {
     const other = $(t.id === "from" ? "#to" : "#from");
     if (t.value === other.value) other.value = t.value === "0" ? "1" : "0";
     quizInfo();
   }
-  if (t.id === "missOnly" || t.name === "mode") quizInfo();
+  if (t.id === "missOnly") quizInfo();
 });
 document.addEventListener("keydown",e => {
   if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey || modal.open || !game || game.finished) return;
   if (e.key === "Escape") { e.preventDefault(); leave(); return; }
   if (e.key === "Enter" && e.repeat) { e.preventDefault(); return; }
   if (game.answered || e.repeat) return;
+  if (game.kind !== "practice") return studyKeys(e);
   if (game.typing && e.key === "Enter" && e.target.id === "answer") { e.preventDefault(); actions.answer(); }
   if (!game.typing && /^[1-4]$/.test(e.key) && game.choices[+e.key-1]) answer(game.choices[+e.key-1]);
 });
